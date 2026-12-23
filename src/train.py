@@ -14,12 +14,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.utils import load_config, setup_logging, check_environment, resolve_path
 
 
-def train(config_path: str = "config/train_config.yaml"):
+def train(config_path: str = "config/train_config.yaml", *, on_epoch_end=None):
     """
     执行 YOLOv8 训练
 
     Args:
         config_path: 训练配置文件路径（相对路径基于项目根目录）
+        on_epoch_end: 可选的界面进度和停止回调，接收当前 trainer
     """
     config_path = resolve_path(config_path)
     config = load_config(config_path)
@@ -100,6 +101,9 @@ def train(config_path: str = "config/train_config.yaml"):
     if resume_path and isinstance(resume_path, str) and Path(resume_path).exists():
         train_args["resume"] = True
         model = YOLO(resume_path)
+
+    if on_epoch_end is not None:
+        model.add_callback("on_train_epoch_end", on_epoch_end)
 
     logger.info("训练参数:")
     for k, v in train_args.items():

@@ -124,6 +124,18 @@ def cmd_gui(args):
 
 
 def cmd_screen(args):
+    if args.rust or args.test_overlay:
+        from scripts.rust_screen import BEST, launch
+        if args.window or args.scale != 1.0:
+            raise SystemExit("Rust 使用透明覆盖层和 GPU 缩放，请去掉 --window / --scale，改用 --imgsz 调整模型尺寸。")
+        try:
+            process = launch(args.model or BEST, args.conf, args.iou, args.monitor,
+                             args.fps if args.fps is not None else 0, args.device, args.imgsz,
+                             fp32=args.fp32, frames=args.frames, test_overlay=args.test_overlay)
+        except (OSError, RuntimeError) as exc:
+            raise SystemExit(str(exc)) from exc
+        raise SystemExit(process.wait())
+
     from src.screen_detect import ScreenDetector
     import yaml as _yaml
 
@@ -136,12 +148,12 @@ def cmd_screen(args):
             class_names = {int(k): v for k, v in names.items()}
 
     detector = ScreenDetector(
-        model_path=args.model,
+        model_path=args.model or "yolov8n.pt",
         conf=args.conf,
         iou=args.iou,
         monitor=args.monitor,
         capture_scale=args.scale,
-        target_fps=args.fps,
+        target_fps=args.fps if args.fps is not None else 30,
         class_names=class_names,
         overlay=not args.window,
     )
@@ -291,12 +303,18 @@ def main():
     gui_parser = subparsers.add_parser("gui", help="启动图形界面")
 
     screen_parser = subparsers.add_parser("screen", help="实时屏幕检测（透明覆盖层）")
-    screen_parser.add_argument("--model", default="yolov8n.pt", help="模型路径")
+    screen_parser.add_argument("--model", help="模型路径，Rust 默认使用训练的 best.pt，Python 默认使用 yolov8n.pt")
     screen_parser.add_argument("--conf", type=float, default=0.25, help="置信度阈值")
     screen_parser.add_argument("--iou", type=float, default=0.45, help="IoU阈值")
     screen_parser.add_argument("--monitor", type=int, default=1, help="显示器编号")
     screen_parser.add_argument("--scale", type=float, default=1.0, help="截图缩放(0.5=加速)")
-    screen_parser.add_argument("--fps", type=int, default=30, help="目标帧率")
+    screen_parser.add_argument("--fps", type=int, help="目标帧率，Rust 默认不限速，Python 默认 30")
+    screen_parser.add_argument("--rust", action="store_true", help="使用 Rust 原生屏幕检测")
+    screen_parser.add_argument("--test-overlay", action="store_true", help="只在指定屏幕显示 5 秒 Rust 测试框，无需模型")
+    screen_parser.add_argument("--device", default="auto", choices=["auto", "rtx", "dml", "cpu"], help="Rust 推理后端")
+    screen_parser.add_argument("--imgsz", type=int, default=704, help="Rust 导入 .pt 时的输入长边")
+    screen_parser.add_argument("--fp32", action="store_true", help="Rust 导入 .pt 时保留 FP32")
+    screen_parser.add_argument("--frames", type=int, help="Rust 处理指定帧数后退出")
     screen_parser.add_argument("--data", default="data/dataset.yaml", help="数据集配置")
     screen_parser.add_argument("--window", action="store_true", help="使用窗口模式")
 

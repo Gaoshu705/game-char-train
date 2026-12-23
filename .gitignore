@@ -15,6 +15,7 @@ env/
 # 模型权重（较大）
 models/*.pt
 runs/
+rust-overlay/target/
 
 # 数据集
 data/raw/images/*

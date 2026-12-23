@@ -15,6 +15,7 @@
   - [划分数据集](#划分数据集)
 - [训练模型](#训练模型)
 - [模型推理](#模型推理)
+- [Rust 实时检测](#rust-实时检测)
 - [实时屏幕检测](#实时屏幕检测)
 - [图形界面](#图形界面)
 - [常用命令](#常用命令)
@@ -49,6 +50,8 @@ game-collimation/
 │
 ├── config/
 │   └── train_config.yaml       # 训练超参数配置
+├── rust-overlay/               # Windows 原生截屏、推理和透明绘框
+├── start-rust-screen.cmd       # 双击使用 best.pt，或拖入模型
 │
 ├── data/
 │   ├── dataset.yaml            # YOLO 数据集配置（类别名、路径）
@@ -67,7 +70,8 @@ game-collimation/
 │   ├── screen_detect.py        # 实时屏幕检测（透明覆盖层）
 │   ├── dataset.py              # 数据集管理工具
 │   ├── utils.py                # 通用工具函数
-│   └── gui_app.py              # 图形界面
+│   ├── gui_app.py              # 图形界面
+│   └── gui_theme.py            # 界面样式与图标
 │
 ├── scripts/
 │   ├── prepare_data.py         # 数据集划分 & 检查
@@ -228,6 +232,65 @@ python main.py predict --source test.jpg --model runs/train/game_char_train/weig
 
 ---
 
+## Rust 实时检测
+
+Windows x64 上可用 Rust 直接加载 ONNX 模型。选择可信的 Ultralytics 检测权重 .pt 时，程序调用 Python 导出 ONNX，再由 Rust 执行截屏、预处理、推理、后处理和绘框。缓存保存在工作目录的 `runs/onnx/` 中，按权重内容、输入尺寸和精度区分。原权重不会被覆盖。
+
+### 启动与操作
+
+构建好程序后，双击项目根目录的 `start-rust-screen.cmd` 就会加载 `runs/train/game_char_train/weights/best.pt`。将 .pt 或 .onnx 拖到该文件上可换模型。也可以双击 `rust-overlay/target/release/yolo-overlay.exe` 打开文件选择器，或在现有 GUI 的「屏幕检测」页选择「Rust · 自动测速」。
+
+- 按 **F8** 暂停或继续。暂停时会清空方框。按 **F10** 或点击 GUI 的「停止」退出。
+- 日志有目标但本机看不到框时，先停止检测，在「屏幕检测」页选择 Rust 引擎，点击「绘框自检」。选定的屏幕中央应出现 5 秒绿色测试框。自检不加载模型，也不采集画面。
+- 覆盖窗口置顶、鼠标穿透，不抢游戏焦点。游戏使用窗口或无边框全屏模式时，系统可以正常合成覆盖窗口。独占全屏或禁止捕获的窗口可能无法显示或采集。
+- 检测框被其他置顶窗口遮挡时，程序会自动恢复窗口层级。画面静止时也会响应系统重绘。默认将覆盖层排除在屏幕采集之外，以免模型重复识别检测框，截图和录屏中可能看不到框。
+- 默认检测主屏幕，用 `--monitor 2` 选择第二块屏幕。显示模式切换后如程序退出，重新启动即可。
+- DXGI 只处理桌面更新，静止画面下 FPS 会降低。日志中的处理耗时从取得新帧算到提交绘图，包含预处理、推理和后处理，不包含等待新帧或显示器呈现时间。
+
+```powershell
+# 单独测试主屏幕绘框
+python main.py screen --test-overlay --monitor 1
+
+# 自动预热和测速，选择推理耗时中位数最低的可用后端
+python main.py screen --rust
+
+# 指定 TensorRT RTX 和自定义权重。0 表示不主动限速
+python main.py screen --rust --model runs/train/game_char_train/weights/best.pt --device rtx --fps 0
+
+# 直接打开 ONNX，使用 DirectML。此路径无需 Python
+.\rust-overlay\target\release\yolo-overlay.exe --model .\models\game.onnx --device dml
+
+# 离线复测。每张图片重复 20 次，输出检测框与 P50、P95 耗时
+.\rust-overlay\target\release\yolo-overlay.exe --model .\runs\train\game_char_train\weights\best.pt --image .\data\dataset\images\test --frames 20
+```
+
+| 选项 | 用法 |
+|---|---|
+| `--device` | auto 自动测速，rtx 为 TensorRT RTX，dml 为 DirectML，cpu 为 CPU |
+| `--imgsz` | 默认长边 704，短边按屏幕比例对齐至 32 的倍数。固定尺寸的 ONNX 使用模型输入尺寸 |
+| `--fp32` | .pt 导入时保留 FP32。默认优先 FP16，转换失败回退 FP32，指定 CPU 时使用 FP32 |
+| `--conf` / `--iou` | 置信度阈值默认 0.25，同类别 NMS 的 IoU 阈值默认 0.45 |
+| `--fps` / `--frames` | 限制每秒处理帧数或处理指定帧数后退出 |
+| `--gdi` | 直接运行 exe 时强制使用兼容截屏方式。DXGI 不可用时也会自动切换 |
+
+支持 Ultralytics YOLOv8、YOLO11 的常规检测输出和 YOLO26 的端到端检测输出。模型需为单输入、单输出，输入采用 FP32 或 FP16 的 NCHW 图像，batch 为 1。原始检测输出为 [1,4+类别数,N] 或其转置，已筛选的检测输出为 [1,N,6]，每行含 xyxy、置信度和类别编号。类别名取自 ONNX 元数据，缺失时显示编号。分割、姿态和旋转框模型暂未接入。
+
+### 从源码构建
+
+安装 Rust 1.92 或更新的 MSVC x64 工具链、Visual Studio C++ 构建工具和 Windows SDK。激活项目环境后执行下列命令。构建脚本会在程序旁记录 Python 解释器路径，方便双击导入 .pt，也可通过 `YOLO_PYTHON` 指定解释器。
+
+```powershell
+conda activate yolo-game
+python -m pip install -r rust-overlay/requirements.txt
+python scripts/rust_screen.py --build --rtx
+```
+
+无 RTX 显卡可以省略 `--rtx`。首次构建需联网下载 Rust 依赖和推理运行库。`--rtx` 额外下载 NVIDIA 的运行库并校验，保存在本项目的构建目录中。旧版 MSVC 遇到 `__std_find_first_of_trivial_pos_1` 链接错误时，给构建命令加上 `--compat-msvc`，在本项目使用微软 14.44 链接库。不要单独移动 exe 文件，它需要同目录的运行库。
+
+仅处理 ONNX 时，可以直接使用 `cargo build --release --locked --manifest-path rust-overlay/Cargo.toml` 构建 DirectML 和 CPU 版本。单元测试命令为 `cargo test --release --locked --manifest-path rust-overlay/Cargo.toml`。在可交互的 Windows 桌面上，追加 `-- --include-ignored` 可同时验证检测框四条边的颜色、局部重绘、窗口恢复和清框。
+
+---
+
 ## 实时屏幕检测
 
 在游戏画面上叠加透明检测框，鼠标可穿透操作：
@@ -262,14 +325,16 @@ python main.py screen --model best.pt --conf 0.4 --scale 0.5 --fps 60
 python main.py gui
 ```
 
-| 标签页 | 功能 |
+通过左侧导航切换页面，也可以按 `Ctrl + Tab` 切到下一页，按 `Ctrl + Shift + Tab` 返回上一页。底部运行日志支持自动滚动、复制、清空和折叠。
+
+| 页面 | 功能 |
 |--------|------|
-| **训练** | 加载配置、设置参数、启动训练 |
-| **数据集** | 划分数据集、检查完整性、统计信息、提取帧 |
-| **推理** | 图片/视频/目录/摄像头推理 |
-| **屏幕检测** | 配置透明覆盖层参数、启动实时检测 |
-| **环境** | 查看 Python/PyTorch/CUDA 版本 |
-| **清理** | 清理训练缓存/数据集/原始数据 |
+| **模型训练** | 点击「加载配置」读取 YAML。开始训练时会将表单参数写回该配置文件。点击「停止」后等待当前轮次结束 |
+| **数据集** | 划分、检查和统计数据集，从视频提取帧到图像目录 |
+| **模型推理** | 选择图片、视频或目录，指定输出目录。摄像头模式下按 Q 退出预览 |
+| **屏幕检测** | 配置检测参数。装有可选 Rust 模块时，可切换引擎并执行绘框自检 |
+| **运行环境** | 查看显卡、CUDA、Python、PyTorch、Ultralytics 和 OpenCV 信息 |
+| **数据清理** | 预览清单并确认要清理的目录。`runs/` 包含训练权重和推理结果 |
 
 ---
 

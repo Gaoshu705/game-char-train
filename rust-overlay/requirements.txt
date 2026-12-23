@@ -1,0 +1,3 @@
+# Optional .pt import, installed in the project's yolo-game environment.
+onnx==1.17.0
+onnxruntime==1.23.2

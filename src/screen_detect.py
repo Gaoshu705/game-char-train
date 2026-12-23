@@ -234,7 +234,7 @@ class ScreenDetector:
 
         self.root.update()
 
-    def run(self):
+    def run(self, *, stop_event=None):
         self._load_model()
         self._setup_capture()
 
@@ -256,7 +256,7 @@ class ScreenDetector:
         last_log = time.time()
 
         try:
-            while self.running:
+            while self.running and not (stop_event and stop_event.is_set()):
                 loop_start = time.time()
 
                 frame = self._capture_frame()
