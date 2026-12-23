@@ -14,6 +14,9 @@ import yaml
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src import gui_theme as ui
 from src.utils import resolve_path, PROJECT_ROOT
+from src.yolo_models import (
+    DEFAULT_MODEL, MODEL_SIZES, PRESETS, configured_model, preset_file, resolve_model, select_model,
+)
 
 
 PAGES = {
@@ -27,6 +30,11 @@ PAGES = {
 MODEL = "runs/train/game_char_train/weights/best.pt"
 WEIGHTS = [("PyTorch", "*.pt")]
 YAML = [("YAML", "*.yaml *.yml")]
+CUSTOM_MODEL = "自定义"
+SIZE_LABELS = {
+    "t": "t · Tiny", "n": "n · Nano", "s": "s · Small", "m": "m · Medium",
+    "b": "b · Base", "c": "c · Compact", "l": "l · Large", "e": "e · Extended", "x": "x · XLarge",
+}
 VIDEOS = [("视频", "*.mp4 *.avi *.mov *.mkv")]
 IMAGES = [("图片", "*.jpg *.jpeg *.png *.bmp")]
 
@@ -55,7 +63,7 @@ class App(ttk.Frame):
         self.theme = ui.Theme(master)
         self.px = p = self.theme.px
         super().__init__(master, style="Base.TFrame")
-        master.title("游戏角色识别 · YOLOv8")
+        master.title("游戏角色识别 · YOLO")
         sw, sh = master.winfo_screenwidth(), master.winfo_screenheight()
         width, height = min(p(1152), sw - p(48)), min(p(792), sh - p(88))
         master.geometry(f"{width}x{height}+{(sw - width) // 2}+{(sh - height) // 3}")
@@ -74,6 +82,7 @@ class App(ttk.Frame):
         sys.stdout = RedirectText(self.log_queue)
         print(f"工作目录  {PROJECT_ROOT}")
         print(f"Python {sys.version.split()[0]}  ·  {self.device_name.get()}")
+        self._load_train_config()
         self._poll_log_queue()
 
     def _button(self, parent, text, command, icon=None, kind="Secondary", **kw):
@@ -127,7 +136,7 @@ class App(ttk.Frame):
         self._build_env_tab()
         self._build_cleanup_tab()
         self.task_buttons = {
-            "train": (self.train_btn,),
+            "train": (self.train_btn, self.load_config_btn, self.version_combo, *self.model_row.winfo_children()),
             "dataset": (self.ds_prepare_btn, self.ds_check_btn, self.ds_stat_btn, self.ext_btn),
             "predict": (self.pred_btn, self.scan_btn, *self.mode_buttons),
             "screen": (self.scr_start_btn, self.scr_test_btn),
@@ -145,7 +154,7 @@ class App(ttk.Frame):
             side="left", padx=(0, p(12)))
         ttk.Label(brand, text="角色识别", font=theme.font(18, "bold"),
                   foreground=ui.TEXT, style="Side.TLabel").pack(anchor="w")
-        ttk.Label(brand, text="YOLOv8", font=theme.font(13, "bold", "Consolas"),
+        ttk.Label(brand, text="YOLO", font=theme.font(13, "bold", "Consolas"),
                   foreground=ui.ACCENT, style="Side.TLabel").pack(anchor="w")
         for key, (title, icon) in PAGES.items():
             if key in ("train", "env"):
@@ -275,6 +284,7 @@ class App(ttk.Frame):
             self._entry(cell, variable).pack(fill="x")
 
     def _build_train_tab(self):
+        p = self.px
         page, actions = self._page("train")
         self.train_stop_btn = self._button(actions, "停止", self._stop_training, "stop", "Stop",
                                            state=tk.DISABLED)
@@ -283,11 +293,32 @@ class App(ttk.Frame):
         self.train_btn.pack(side="left")
 
         files, head = self._card(page, "模型与数据", "folder")
-        self._button(head, "加载配置", self._load_train_config, "download", "Link").pack(side="right")
-        self.train_model_var = tk.StringVar(value=MODEL)
+        self.load_config_btn = self._button(head, "加载配置", self._load_train_config, "download", "Link")
+        self.load_config_btn.pack(side="right")
+        self.model_hint = ttk.Label(head, style="Hint.TLabel")
+        self.model_hint.pack(side="left", padx=p(16))
+        self.train_model_var = tk.StringVar(value=DEFAULT_MODEL)
         self.train_config_var = tk.StringVar(value="config/train_config.yaml")
         self.train_data_var = tk.StringVar(value="data/dataset.yaml")
-        self._path_row(files, "模型权重", self.train_model_var, WEIGHTS)
+
+        choices = self._row(files, "YOLO 版本")
+        self.version_combo = ttk.Combobox(choices, values=(*MODEL_SIZES, CUSTOM_MODEL),
+                                          state="readonly", width=12, font=self.theme.font())
+        self.version_combo.pack(side="left")
+        ttk.Label(choices, text="模型规模").pack(side="left", padx=(p(22), p(10)))
+        self.size_combo = ttk.Combobox(choices, state="readonly", width=13, font=self.theme.font())
+        self.size_combo.pack(side="left")
+        self.pretrained = tk.BooleanVar(value=True)
+        self.pretrained_btn = ttk.Checkbutton(choices, text="使用预训练权重", variable=self.pretrained,
+                                               cursor="hand2", command=self._choose_preset)
+        self.pretrained_btn.pack(side="left", padx=(p(20), 0))
+        for combo in (self.version_combo, self.size_combo):
+            combo.bind("<<ComboboxSelected>>", self._choose_preset)
+        self.custom_model = MODEL if resolve_path(MODEL).is_file() else ""
+        self.model_row = self._path_row(files, "模型文件", self.train_model_var,
+                                        [("YOLO 模型", "*.pt *.yaml *.yml"), *WEIGHTS, *YAML])
+        self.train_model_var.trace_add("write", self._sync_train_model)
+        self._sync_train_model()
         self._path_row(files, "训练配置", self.train_config_var, YAML)
         self._path_row(files, "数据配置", self.train_data_var, YAML)
 
@@ -300,6 +331,53 @@ class App(ttk.Frame):
         ]
         self.train_param_vars = {key: tk.StringVar(value=value) for _, key, value in params}
         self._fields(body, [(label, key, self.train_param_vars[key]) for label, key, _ in params], 4)
+
+    def _choose_preset(self, event=None):
+        version = self.version_combo.get()
+        if version == CUSTOM_MODEL:
+            self.train_model_var.set(self.custom_model)
+            return
+        sizes = MODEL_SIZES[version]
+        size = self.size_combo.get().partition(" · ")[0]
+        if size not in SIZE_LABELS or size not in sizes:
+            size = sizes[0]
+        self.train_model_var.set(preset_file(version, size, self.pretrained.get()))
+
+    def _sync_train_model(self, *_):
+        """从模型文件反推选项。加载配置、手动编辑和浏览文件都保留原始路径。"""
+        name = self.train_model_var.get().strip()
+        preset = PRESETS.get(Path(name).name)
+        if preset:
+            version, size, pretrained = preset
+            self.version_combo.set(version)
+            self.size_combo.configure(values=[SIZE_LABELS[key] for key in MODEL_SIZES[version]])
+            self.size_combo.set(SIZE_LABELS[size])
+            self.pretrained.set(pretrained)
+        else:
+            self.custom_model = name
+            self.version_combo.set(CUSTOM_MODEL)
+            self.size_combo.configure(values=())
+            self.size_combo.set("—")
+            if name:
+                self.pretrained.set(name.lower().endswith(".pt"))
+        enabled = preset and "train" not in self.running
+        self.size_combo.configure(state="readonly" if enabled else "disabled")
+        self.pretrained_btn.state(["!disabled" if enabled else "disabled"])
+
+        try:
+            path = resolve_model(name)
+        except ValueError:
+            hint, color = "请选择 .pt 或 .yaml 模型", ui.AMBER
+        except OSError:
+            hint, color = "找不到模型文件", ui.AMBER
+        else:
+            if not self.pretrained.get():
+                hint, color = "从头训练", ui.MUTED
+            elif Path(path).is_file():
+                hint, color = "本地权重", ui.GREEN
+            else:
+                hint, color = "首次训练时下载权重", ui.AMBER
+        self.model_hint.configure(text=hint, foreground=color)
 
     def _build_dataset_tab(self):
         page, actions = self._page("dataset")
@@ -629,6 +707,7 @@ class App(ttk.Frame):
             btn.state(["disabled" if busy else "!disabled"])
         if key == "train":
             self.train_stop_btn.config(state="normal" if busy else "disabled")
+            self._sync_train_model()
         elif key == "screen":
             self.scr_stop_btn.config(state="normal" if busy else "disabled")
             self.engine_combo.config(state="disabled" if busy else "readonly")
@@ -672,14 +751,14 @@ class App(ttk.Frame):
             config = load_config(cfg_path)
             if not isinstance(config, dict):
                 raise ValueError("请选择有效的 YAML 训练配置")
+            model = configured_model(config)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             print(f"[ERROR] 读取配置失败，{exc}")
             return
         for key, var in self.train_param_vars.items():
             if key in config:
                 var.set(str(config[key]))
-        if "model" in config:
-            self.train_model_var.set(config["model"])
+        self.train_model_var.set(model)
         if "data" in config:
             self.train_data_var.set(config["data"])
         print(f"[OK] 已加载配置 {cfg_path}")
@@ -690,14 +769,17 @@ class App(ttk.Frame):
         self.train_stopping.clear()
         params = {key: var.get().strip() for key, var in self.train_param_vars.items()}
         self._start_task("train", "训练", self._train_worker, resolve_path(self.train_config_var.get()),
-                         self.train_model_var.get(), self.train_data_var.get(), params)
+                         self.train_model_var.get().strip(), self.train_data_var.get(), params)
 
     def _train_worker(self, config_path, model, data, params):
         from src.train import train
         from src.utils import load_config
 
         config = load_config(config_path) or {}
-        config.update(model=model, data=data)
+        resolve_model(model)
+        if model != configured_model(config):
+            select_model(config, model)
+        config["data"] = data
         for key, val in params.items():
             if key == "device":
                 val = int(val) if val.isdigit() else val

@@ -1,7 +1,6 @@
 """
-YOLOv8 训练脚本 - 游戏角色识别
+YOLO 训练脚本 - 游戏角色识别
 """
-import os
 import sys
 import argparse
 import warnings
@@ -12,18 +11,24 @@ from ultralytics import YOLO
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from src.utils import load_config, setup_logging, check_environment, resolve_path
+from src.yolo_models import configured_model, resolve_model, select_model
 
 
-def train(config_path: str = "config/train_config.yaml", *, on_epoch_end=None):
+def train(config_path: str = "config/train_config.yaml", *, model=None, on_epoch_end=None):
     """
-    执行 YOLOv8 训练
+    执行 YOLO 目标检测训练
 
     Args:
         config_path: 训练配置文件路径（相对路径基于项目根目录）
+        model: 本次训练使用的模型文件，覆盖配置中的模型和断点续训设置
         on_epoch_end: 可选的界面进度和停止回调，接收当前 trainer
     """
     config_path = resolve_path(config_path)
     config = load_config(config_path)
+    if model is not None:
+        select_model(config, model)
+    model_name = configured_model(config)
+    model_path = resolve_model(model_name)
 
     project_dir = str(resolve_path(config.get("project", "runs/train")))
     logger = setup_logging(
@@ -32,7 +37,7 @@ def train(config_path: str = "config/train_config.yaml", *, on_epoch_end=None):
     )
 
     logger.info("=" * 60)
-    logger.info("游戏角色识别 - YOLOv8 训练")
+    logger.info(f"游戏角色识别 - YOLO 训练 · {Path(model_name).name}")
     logger.info("=" * 60)
 
     data_yaml = str(resolve_path(config.get("data", "data/dataset.yaml")))
@@ -50,10 +55,12 @@ def train(config_path: str = "config/train_config.yaml", *, on_epoch_end=None):
     logger.info(f"类别数量: {num_classes}")
     logger.info(f"类别列表: {class_names}")
 
-    model_name = config.get("model", "yolov8n.pt")
-    logger.info(f"加载模型: {model_name}")
-
-    model = YOLO(model_name)
+    if model_path.endswith(".pt") and not Path(model_path).is_file():
+        logger.info(f"首次使用，下载预训练权重到 {model_path}")
+    logger.info(f"加载模型: {model_path}")
+    detector = YOLO(model_path)
+    if detector.task != "detect":
+        raise ValueError(f"请选择目标检测模型，当前模型任务为 {detector.task}")
 
     train_args = {
         "data": data_yaml,
@@ -90,20 +97,15 @@ def train(config_path: str = "config/train_config.yaml", *, on_epoch_end=None):
         "name": config.get("name", "game_char_train"),
         "exist_ok": config.get("exist_ok", False),
         "pretrained": config.get("pretrained", True),
-        "resume": config.get("resume", False),
+        "resume": bool(config.get("resume", False)),
         "plots": config.get("plots", True),
         "val": config.get("val", True),
         "nbs": config.get("nbs", 64),
         "close_mosaic": config.get("close_mosaic", 10),
     }
 
-    resume_path = config.get("resume", False)
-    if resume_path and isinstance(resume_path, str) and Path(resume_path).exists():
-        train_args["resume"] = True
-        model = YOLO(resume_path)
-
     if on_epoch_end is not None:
-        model.add_callback("on_train_epoch_end", on_epoch_end)
+        detector.add_callback("on_train_epoch_end", on_epoch_end)
 
     logger.info("训练参数:")
     for k, v in train_args.items():
@@ -112,15 +114,15 @@ def train(config_path: str = "config/train_config.yaml", *, on_epoch_end=None):
     logger.info("\n开始训练...")
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
-        results = model.train(**train_args)
+        results = detector.train(**train_args)
 
     logger.info("\n训练完成！")
     logger.info(f"最佳模型: {results.save_dir / 'weights' / 'best.pt'}")
 
-    eval_results = model.val()
-    logger.info(f"验证结果:")
-    if hasattr(eval_results, "box"):
-        box = eval_results.box
+    # train() 已在所选设备上完成最终验证，直接使用该轮的检测指标。
+    if hasattr(results, "box"):
+        logger.info("验证结果:")
+        box = results.box
         logger.info(f"  mAP50: {box.map50:.4f}")
         logger.info(f"  mAP50-95: {box.map:.4f}")
 
@@ -129,11 +131,14 @@ def train(config_path: str = "config/train_config.yaml", *, on_epoch_end=None):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="训练游戏角色识别 YOLOv8 模型"
+        description="训练游戏角色识别 YOLO 模型"
     )
     parser.add_argument(
         "--config", type=str, default="config/train_config.yaml",
         help="训练配置文件路径"
+    )
+    parser.add_argument(
+        "--model", help="本次训练使用的权重或模型结构，例如 yolo26n.pt、yolo11s.yaml"
     )
     parser.add_argument(
         "--check_env", action="store_true",
@@ -145,7 +150,7 @@ def main():
         check_environment()
         return
 
-    train(args.config)
+    train(args.config, model=args.model)
 
 
 if __name__ == "__main__":

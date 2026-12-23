@@ -1,6 +1,6 @@
-# 🎮 Game Character Detection - YOLOv8
+# 🎮 Game Character Detection - YOLO
 
-基于 YOLOv8 的游戏角色识别与区分系统，支持训练、推理、实时屏幕检测。
+基于 Ultralytics YOLO 的游戏角色识别与区分系统，支持多版本目标检测训练、推理、实时屏幕检测。
 
 ---
 
@@ -66,6 +66,7 @@ game-collimation/
 │
 ├── src/
 │   ├── train.py                # 训练脚本
+│   ├── yolo_models.py          # YOLO 检测模型版本、规模和文件名
 │   ├── predict.py              # 推理脚本（图片/视频/摄像头）
 │   ├── screen_detect.py        # 实时屏幕检测（透明覆盖层）
 │   ├── dataset.py              # 数据集管理工具
@@ -99,7 +100,7 @@ pip install -r requirements.txt
 
 | 库 | 用途 |
 |---|---|
-| `ultralytics` | YOLOv8 训练推理 |
+| `ultralytics` | YOLO 训练推理 |
 | `torch` / `torchvision` | 深度学习框架 |
 | `opencv-python` | 图像视频处理 |
 | `mss` | 屏幕截取（高性能） |
@@ -171,12 +172,31 @@ python main.py check
 
 ## 训练模型
 
+### 选择 YOLO 版本
+
+在「模型训练」页选择「YOLO 版本」和「模型规模」，下方的「模型文件」会同步更新。切换版本时会保留可用的规模。如果新版本没有该规模，则选用该版本最小的模型。
+
+| 版本 | 可选规模 | 预训练权重示例 |
+|------|----------|----------------|
+| YOLOv5u | n、s、m、l、x | `yolov5nu.pt` |
+| YOLOv8 | n、s、m、l、x | `yolov8n.pt` |
+| YOLOv9 | t、s、m、c、e | `yolov9t.pt` |
+| YOLOv10 | n、s、m、b、l、x | `yolov10n.pt` |
+| YOLO11 | n、s、m、l、x | `yolo11n.pt` |
+| YOLO12 | n、s、m、l、x | `yolo12n.pt` |
+| YOLO26 | n、s、m、l、x | `yolo26n.pt` |
+
+- 勾选「使用预训练权重」会优先使用项目根目录或 `models/` 下的同名权重。缺少权重时，Ultralytics 会在开始训练时将其下载到 `models/`。
+- 取消勾选后，使用对应的内置 `.yaml` 结构从头训练。也可以点「浏览」选择自己的检测权重（如 `best.pt`）或模型结构文件。
+- 启动 GUI 会读取默认训练配置。切换版本后点击「开始训练」会写回当前配置，并关闭旧模型的断点续训。要继续原来的训练，请保留原配置中的 `resume` 和检查点。
+
 ### 配置训练参数
 
 编辑 [`config/train_config.yaml`](config/train_config.yaml)，关键参数：
 
 | 参数 | 说明 | 建议值 |
 |------|------|--------|
+| `model` | 预训练权重或模型结构 | 默认 `yolov8n.pt`，也可填 `yolo26n.pt` 或 `yolo11s.yaml` |
 | `epochs` | 训练轮数 | 数据少 200~300，数据多 80~100 |
 | `batch` | 批大小 | 4GB 显存=4，8GB=8，12GB=16 |
 | `imgsz` | 输入尺寸 | 1440p 游戏建议 960~1280 |
@@ -189,11 +209,16 @@ python main.py check
 # 使用默认配置训练
 python main.py train
 
+# 临时指定模型，覆盖配置中的模型和断点续训选项，配置文件保持原样
+python main.py train --model yolo26n.pt
+python main.py train --model yolo11s.yaml
+python main.py train --model runs/train/game_char_train/weights/best.pt
+
 # 在 GUI 中训练
 python main.py gui
 ```
 
-训练输出保存在 `runs/train/game_char_train/`：
+训练输出默认保存在 `runs/train/game_char_train/`。重复训练时目录名会自动追加序号，推理或屏幕检测时可按训练日志里的实际路径选择权重。
 - `weights/best.pt` — 最佳模型
 - `weights/last.pt` — 最后一轮模型
 - `results.png` — 训练曲线图
@@ -329,7 +354,7 @@ python main.py gui
 
 | 页面 | 功能 |
 |--------|------|
-| **模型训练** | 点击「加载配置」读取 YAML。开始训练时会将表单参数写回该配置文件。点击「停止」后等待当前轮次结束 |
+| **模型训练** | 选择 YOLO 版本、规模和预训练权重，或加载其他 YAML 配置。开始训练时会将表单参数写回该配置文件。点击「停止」后等待当前轮次结束 |
 | **数据集** | 划分、检查和统计数据集，从视频提取帧到图像目录 |
 | **模型推理** | 选择图片、视频或目录，指定输出目录。摄像头模式下按 Q 退出预览 |
 | **屏幕检测** | 配置检测参数。装有可选 Rust 模块时，可切换引擎并执行绘框自检 |

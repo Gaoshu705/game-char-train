@@ -1,5 +1,5 @@
 """
-YOLOv8 推理脚本 - 游戏角色识别
+YOLO 推理脚本 - 游戏角色识别
 支持: 单张图像推理 / 批量推理 / 视频推理 / 实时摄像头推理
 """
 import os
@@ -296,7 +296,7 @@ def predict_webcam(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="游戏角色识别 - YOLOv8 推理"
+        description="游戏角色识别 - YOLO 推理"
     )
 
     parser.add_argument(

@@ -1,5 +1,5 @@
 """
-游戏角色识别 - YOLOv8 项目入口
+游戏角色识别 - YOLO 项目入口
 提供便捷的命令行接口
 
 用法:
@@ -35,7 +35,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 def cmd_train(args):
     from src.train import train
-    train(args.config)
+    train(args.config, model=args.model)
 
 
 def cmd_predict(args):
@@ -261,12 +261,13 @@ def cmd_cleanup(args):
 
 def main():
     parser = argparse.ArgumentParser(
-        description="游戏角色识别 - YOLOv8 项目",
+        description="游戏角色识别 - YOLO 项目",
     )
     subparsers = parser.add_subparsers(dest="command", help="子命令")
 
     train_parser = subparsers.add_parser("train", help="训练模型")
     train_parser.add_argument("--config", default="config/train_config.yaml", help="训练配置文件")
+    train_parser.add_argument("--model", help="本次训练使用的权重或模型结构，例如 yolo26n.pt、yolo11s.yaml")
 
     pred_parser = subparsers.add_parser("predict", help="模型推理")
     pred_parser.add_argument("--model", default="runs/train/game_char_train/weights/best.pt", help="模型路径")

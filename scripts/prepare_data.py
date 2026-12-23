@@ -70,7 +70,7 @@ def sync_classes_to_dataset_yaml(
         config["test"] = "images/test"
 
     with open(dataset_yaml, "w", encoding="utf-8") as f:
-        f.write("# YOLOv8 数据集配置文件\n")
+        f.write("# YOLO 数据集配置文件\n")
         f.write("# 游戏角色识别与区分\n\n")
         f.write(f"# 数据集根路径\npath: {config['path']}\n\n")
         f.write("# 训练/验证/测试集路径（相对于 path）\n")

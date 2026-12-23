@@ -1,7 +1,7 @@
-# YOLOv8 游戏角色识别项目依赖
+# YOLO 游戏角色识别项目依赖
 
 # 核心框架
-ultralytics>=8.1.0
+ultralytics>=8.4.0
 torch>=2.0.0
 torchvision>=0.15.0
 
